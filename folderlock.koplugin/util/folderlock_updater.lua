@@ -75,10 +75,10 @@ function FolderLockUpdater.compare_versions(a, b)
 	return 0
 end
 
--- Extract asset URL by matching asset name pattern.
-local function find_asset(assets, name_pattern)
+-- Find an asset by exact name.
+local function find_asset(assets, name)
 	for _, asset in ipairs(assets or {}) do
-		if asset.name and asset.name:match(name_pattern) then
+		if asset.name == name then
 			return asset.browser_download_url
 		end
 	end
@@ -141,16 +141,16 @@ function FolderLockUpdater.check()
 		}
 	end
 
-	-- Build asset names to look for
-	local zip_pattern = "^folderlock%.koplugin%-" .. latest_tag .. "%.zip$"
-	local sha_pattern = "^folderlock%.koplugin%-" .. latest_tag .. "%.zip%.sha256$"
+	-- Build exact asset names to look for
+	local zip_name = "folderlock.koplugin-" .. latest_tag .. ".zip"
+	local sha_name = "folderlock.koplugin-" .. latest_tag .. ".zip.sha256"
 
-	local zip_url = find_asset(release.assets, zip_pattern)
+	local zip_url = find_asset(release.assets, zip_name)
 	if not zip_url then
 		return nil, ("Update %s found but no matching zip asset"):format(latest_tag)
 	end
 
-	local sha256_url = find_asset(release.assets, sha_pattern)
+	local sha256_url = find_asset(release.assets, sha_name)
 
 	return {
 		available = true,
