@@ -706,6 +706,83 @@ describe("FolderLock plugin", function()
 			assert.are.equal(target_hash, plugin.registry[target_path])
 		end)
 
+		it("throttles lock removal after three wrong passwords", function()
+			local locked_path = ffiUtil.realpath(locked_dir) or locked_dir
+			local password_hash = djb2_hash("secret123")
+			seed_registry({ [locked_path] = password_hash })
+			create_filemanager(test_root)
+
+			local plugin = require("pluginloader"):getPluginInstance("folderlock")
+			local items = get_manage_locked_folders_item().sub_item_table_func()
+			local menu = {
+				item_table = items,
+				page = 1,
+				updateItems = function(self) self.updated = true end,
+			}
+			items[1].callback(menu)
+			fastforward_ui_events()
+			for attempt = 1, 3 do
+				local dialog = find_password_dialog()
+				assert.is_not_nil(dialog, "lock removal should prompt before cooldown")
+				dialog:setInputText("wrong-password")
+				dialog.buttons[1][2].callback()
+				if attempt < 3 then
+					fastforward_ui_events()
+					assert.is_not_nil(find_password_dialog())
+				end
+			end
+
+			assert.is_nil(find_password_dialog(), "third failure should close the removal prompt")
+			local notice = find_info_message_containing("Try again in")
+			assert.is_not_nil(notice, "third removal failure should show the cooldown")
+			assert.is_truthy(notice.text:find("30 seconds", 1, true))
+			UIManager:close(notice)
+			assert.are.equal(password_hash, plugin.registry[locked_path])
+			assert.are.equal(0, plugin:getPasswordCooldown("another-lock"))
+
+			items[1].callback(menu)
+			assert.is_nil(find_password_dialog(), "removal should remain blocked during cooldown")
+			notice = find_info_message_containing("Try again in")
+			assert.is_not_nil(notice)
+			UIManager:close(notice)
+
+			plugin.password_attempts[locked_path].cooldown_until = Time.now() + Time.s(15)
+			items[1].callback(menu)
+			notice = find_info_message_containing("Try again in")
+			assert.is_not_nil(notice)
+			assert.is_truthy(notice.text:find("15 seconds", 1, true))
+			UIManager:close(notice)
+
+			plugin.password_attempts[locked_path].cooldown_until = Time.now() - Time.s(1)
+			items[1].callback(menu)
+			fastforward_ui_events()
+			local dialog = find_password_dialog()
+			assert.is_not_nil(dialog, "removal should prompt again after cooldown expires")
+			plugin.password_attempts[locked_path] = { failures = 0, cooldown_until = Time.now() + Time.s(15) }
+			dialog:setInputText("secret123")
+			dialog.buttons[1][2].callback()
+			assert.is_not_nil(plugin.registry[locked_path], "an open removal prompt must recheck cooldown")
+			assert.is_nil(find_password_dialog())
+			notice = find_info_message_containing("Try again in")
+			assert.is_not_nil(notice)
+			assert.is_truthy(notice.text:find("15 seconds", 1, true))
+			UIManager:close(notice)
+
+			plugin.password_attempts[locked_path].cooldown_until = Time.now() - Time.s(1)
+			items[1].callback(menu)
+			fastforward_ui_events()
+			dialog = find_password_dialog()
+			assert.is_not_nil(dialog)
+			dialog:setInputText("secret123")
+			dialog.buttons[1][2].callback()
+			fastforward_ui_events()
+
+			assert.is_nil(plugin.registry[locked_path])
+			assert.is_nil(plugin.password_attempts[locked_path])
+			assert.is_true(menu.updated)
+			assert.are.equal("No locked folders", menu.item_table[1].text)
+		end)
+
 		it("keeps the lock and list unchanged after wrong password or cancel", function()
 			local locked_path = ffiUtil.realpath(locked_dir) or locked_dir
 			local password_hash = djb2_hash("secret123")

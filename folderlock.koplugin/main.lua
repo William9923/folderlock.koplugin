@@ -469,6 +469,12 @@ end
 function FolderLock:promptUnlockFolderDialog(path, on_success)
 	assert(on_success ~= nil, "on_success callback must exist")
 
+	local remaining = self:getPasswordCooldown(path)
+	if remaining > 0 then
+		_defaultOnDenied(cooldownMessage(remaining))
+		return
+	end
+
 	local unlock_dialog
 	unlock_dialog = InputDialog:new({
 		title = _("Unlock folder"),
@@ -488,17 +494,30 @@ function FolderLock:promptUnlockFolderDialog(path, on_success)
 					text = _("Unlock"),
 					is_enter_default = true,
 					callback = function()
+						local remaining = self:getPasswordCooldown(path)
+						if remaining > 0 then
+							UIManager:close(unlock_dialog)
+							_defaultOnDenied(cooldownMessage(remaining))
+							return
+						end
+
 						local input = unlock_dialog:getInputText()
 						local hash = self.hasher.hash(input)
 						local stored = self:retrieveLockedFolderKey(path)
 						if hash ~= stored then
-							-- TODO: implement max attempt
+							remaining = self:recordFailedPasswordAttempt(path)
+							if remaining > 0 then
+								UIManager:close(unlock_dialog)
+								_defaultOnDenied(cooldownMessage(remaining))
+								return
+							end
 							UIManager:show(InfoMessage:new({
 								text = _("Incorrect password"),
 								timeout = 2,
 							}))
 							return
 						end
+						self.password_attempts[path] = nil
 						UIManager:close(unlock_dialog)
 						local ok = self:removeLock(path)
 						if not ok then

@@ -1,6 +1,6 @@
 # Folder Lock: Features and Roadmap
 
-This inventory reflects the current `0.5.1` code and documentation. Roadmap items are candidates, not promises.
+This inventory reflects the current implementation. Roadmap items are candidates, not promises.
 
 ## Implemented
 
@@ -10,19 +10,19 @@ This inventory reflects the current `0.5.1` code and documentation. Roadmap item
 - **Persistent lock registry:** lock entries are saved in KOReader settings; plaintext passwords are not stored.
 - **In-app updater:** checks GitHub Releases, verifies the SHA-256 sidecar when available, stages an update with backup/rollback, and recovers interrupted updates on startup.
 - **Folder Lock menu:** About, installed version, update check, and management of explicitly locked folders. Listed locks require their folder password to remove and the list refreshes in place; inherited descendants are not duplicated.
+- **Attempt throttling:** three incorrect password attempts for a lock start a 30-second cooldown across access and lock removal. Further attempts show the remaining wait; cooldown state is in memory only.
 
 ## Current limitations
 
 - This is a **KOReader UI privacy barrier**, not encryption. Files remain accessible outside KOReader, including over USB.
 - Passwords currently use **DJB2**, a non-cryptographic hash; this is not suitable for protecting data against a determined attacker.
-- There is **no limit or delay on repeated password attempts** (`TODO` in `main.lua`).
+- Attempt-throttle counters and cooldowns reset when KOReader restarts; this slows casual repeated guessing but is not a robust brute-force defense.
 - A master-password/setup flow is not implemented. Cover and metadata isolation is also not part of the current feature set; the earlier Cover Cache Isolation feature was removed in `0.5.0-alpha`.
 - Integration with other KOReader plugins is not specified yet.
 
 ## Later candidates
 
-1. **Attempt throttling** — limit or slow repeated failed password attempts. Decide the recovery behavior before implementing a lockout.
-2. **Stronger password storage** — replace DJB2 with a password-specific KDF and migrate existing registry entries safely.
-3. **Cover/metadata privacy** — revisit the removed cache-isolation behavior if hiding titles, covers, and reading-state metadata is a product goal.
-4. **Master password** — a broader configuration and recovery design; decide whether it replaces per-folder passwords before starting.
-5. **Other-plugin integration** — choose a concrete KOReader plugin/workflow first; the current idea is too broad to implement well.
+1. **Stronger password storage** — replace DJB2 with a password-specific KDF and migrate existing registry entries safely.
+2. **Cover/metadata privacy** — revisit the removed cache-isolation behavior if hiding titles, covers, and reading-state metadata is a product goal.
+3. **Master password** — a broader configuration and recovery design; decide whether it replaces per-folder passwords before starting.
+4. **Other-plugin integration** — choose a concrete KOReader plugin/workflow first; the current idea is too broad to implement well.
