@@ -86,6 +86,15 @@ describe("FolderLock plugin", function()
 		return nil
 	end
 
+	local function get_manage_locked_folders_item()
+		local plugin = require("pluginloader"):getPluginInstance("folderlock")
+		for _, item in ipairs(plugin:getSubMenuItems()) do
+			if item.text == "Manage locked folders" then
+				return item
+			end
+		end
+	end
+
 	setup(function()
 		require("commonrequire")
 		DataStorage = require("datastorage")
@@ -384,6 +393,101 @@ describe("FolderLock plugin", function()
 			local result = row_func(locked_sub_dir, false, nil)
 			assert.is_not_nil(result, "should return a button row for child folder")
 			assert.are.equal("Lock folder", result[1].text)
+		end)
+	end)
+
+	describe("Manage locked folders menu", function()
+		it("shows an empty state when no folders are locked", function()
+			seed_registry({})
+			create_filemanager(test_root)
+
+			local items = get_manage_locked_folders_item().sub_item_table_func()
+			assert.are.equal(1, #items)
+			assert.are.equal("No locked folders", items[1].text)
+			assert.is_false(items[1].enabled)
+		end)
+
+		it("lists explicit locks once in sorted order", function()
+			local parent_path = ffiUtil.realpath(locked_dir) or locked_dir
+			local child_path = ffiUtil.realpath(locked_sub_dir) or locked_sub_dir
+			seed_registry({
+				[child_path] = djb2_hash("child-password"),
+				[parent_path] = djb2_hash("parent-password"),
+			})
+			create_filemanager(test_root)
+
+			local items = get_manage_locked_folders_item().sub_item_table_func()
+			assert.are.equal(2, #items)
+			assert.are.equal(parent_path, items[1].text)
+			assert.are.equal(child_path, items[2].text)
+		end)
+
+		it("removes a selected lock and refreshes the list after the correct password", function()
+			local parent_path = ffiUtil.realpath(locked_dir) or locked_dir
+			local child_path = ffiUtil.realpath(locked_sub_dir) or locked_sub_dir
+			seed_registry({
+				[parent_path] = djb2_hash("parent-password"),
+				[child_path] = djb2_hash("child-password"),
+			})
+			create_filemanager(test_root)
+
+			local plugin = require("pluginloader"):getPluginInstance("folderlock")
+			local items = get_manage_locked_folders_item().sub_item_table_func()
+			local menu = {
+				item_table = items,
+				page = 2,
+				updateItems = function(self) self.updated = true end,
+			}
+			items[1].callback(menu)
+			fastforward_ui_events()
+
+			local dialog = find_password_dialog()
+			assert.is_not_nil(dialog, "selecting a lock should prompt for its password")
+			dialog:setInputText("parent-password")
+			dialog.buttons[1][2].callback()
+			fastforward_ui_events()
+
+			assert.is_nil(plugin.registry[parent_path])
+			assert.is_not_nil(plugin.registry[child_path])
+			assert.are.equal(1, #menu.item_table)
+			assert.are.equal(child_path, menu.item_table[1].text)
+			assert.are.equal(1, menu.page)
+			assert.is_true(menu.updated)
+		end)
+
+		it("keeps the lock and list unchanged after wrong password or cancel", function()
+			local locked_path = ffiUtil.realpath(locked_dir) or locked_dir
+			local password_hash = djb2_hash("secret123")
+			seed_registry({ [locked_path] = password_hash })
+			create_filemanager(test_root)
+
+			local plugin = require("pluginloader"):getPluginInstance("folderlock")
+			local items = get_manage_locked_folders_item().sub_item_table_func()
+			local menu = {
+				item_table = items,
+				updateItems = function(self) self.updated = true end,
+			}
+			items[1].callback(menu)
+			fastforward_ui_events()
+
+			local dialog = find_password_dialog()
+			assert.is_not_nil(dialog)
+			dialog:setInputText("wrong-password")
+			dialog.buttons[1][2].callback()
+			fastforward_ui_events()
+
+			assert.are.equal(password_hash, plugin.registry[locked_path])
+			assert.are.equal(items, menu.item_table)
+			assert.is_nil(menu.updated)
+
+			dialog = find_password_dialog()
+			assert.is_not_nil(dialog)
+			dialog.buttons[1][1].callback()
+			fastforward_ui_events()
+
+			assert.are.equal(password_hash, plugin.registry[locked_path])
+			assert.are.equal(items, menu.item_table)
+			assert.is_nil(menu.updated)
 		end)
 	end)
 

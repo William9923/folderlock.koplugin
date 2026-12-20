@@ -33,8 +33,6 @@ folderlock.koplugin is designed to be a privacy barrier, not a software fortress
 
 ## Installation
 
-> 📝 **Draft** — review welcome. Let me know if anything should change.
-
 1. Download the latest `folderlock.koplugin-*.zip` from the [Releases](https://github.com/William9923/folderlock.koplugin/releases) page.
 2. Extract the archive.
 3. Copy the `folderlock.koplugin/` folder into your KOReader `plugins/` directory.
@@ -75,10 +73,9 @@ Books inside a locked folder remain protected even when they appear in other pla
 
 If you cancel the password prompt, the book does not open.
 
-## Upcoming Features
+## Roadmap
 
-1. Manage all folder locks from the main Folder Lock menu
-2. Integration with other KOReader plugins
+See [docs/ROADMAP.md](docs/ROADMAP.md) for implemented features, current limitations, and prioritized candidates.
 
 ## License
 
