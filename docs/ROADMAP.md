@@ -22,7 +22,8 @@ This inventory reflects the current implementation. Roadmap items are candidates
 
 ## Later candidates
 
-1. **Stronger password storage** — replace DJB2 with a password-specific KDF and migrate existing registry entries safely.
-2. **Cover/metadata privacy** — revisit the removed cache-isolation behavior if hiding titles, covers, and reading-state metadata is a product goal.
-3. **Master password** — a broader configuration and recovery design; decide whether it replaces per-folder passwords before starting.
-4. **Other-plugin integration** — choose a concrete KOReader plugin/workflow first; the current idea is too broad to implement well.
+1. **Persistent attempt-throttle state** — retain failed-attempt counts and cooldown deadlines across KOReader shutdown/restart. Design persistence and clock-recovery behavior separately; this is intentionally outside the current implementation.
+2. **Stronger password storage** — replace DJB2 with a password-specific KDF and migrate existing registry entries safely.
+3. **Cover/metadata privacy** — revisit the removed cache-isolation behavior if hiding titles, covers, and reading-state metadata is a product goal.
+4. **Master password** — a broader configuration and recovery design; decide whether it replaces per-folder passwords before starting.
+5. **Other-plugin integration** — choose a concrete KOReader plugin/workflow first; the current idea is too broad to implement well.

@@ -75,15 +75,19 @@ jobs:
         id: koreader-cache-key
         run: |
           echo "koreader_sha=$(cd vendor/koreader && git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "gcc_version=$(gcc -dumpfullversion)-$(gcc -dumpmachine)" >> "$GITHUB_OUTPUT"
+          # KOReader uses -march=native, so cached binaries must match this runner's CPU features.
+          cpu_target=$(gcc -march=native -Q --help=target 2>/dev/null | awk '$2 == "[enabled]" {print $1}' | sort | sha256sum | cut -c1-16)
+          echo "cpu_target=$cpu_target" >> "$GITHUB_OUTPUT"
 
       - name: Restore KOReader base build cache
         id: koreader-build-cache-restore
         uses: actions/cache/restore@v4
         with:
           path: vendor/koreader/base/build
-          key: ${{ runner.os }}-koreader-base-build-${{ steps.koreader-cache-key.outputs.koreader_sha }}-${{ hashFiles('.github/workflows/test.yml') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-koreader-base-build-${{ steps.koreader-cache-key.outputs.koreader_sha }}-${{ steps.koreader-cache-key.outputs.gcc_version }}-${{ steps.koreader-cache-key.outputs.cpu_target }}-${{ hashFiles('.github/workflows/test.yml') }}
           restore-keys: |
-            ${{ runner.os }}-koreader-base-build-${{ steps.koreader-cache-key.outputs.koreader_sha }}-
+            ${{ runner.os }}-${{ runner.arch }}-koreader-base-build-${{ steps.koreader-cache-key.outputs.koreader_sha }}-${{ steps.koreader-cache-key.outputs.gcc_version }}-${{ steps.koreader-cache-key.outputs.cpu_target }}-
 
       - name: Run end-to-end tests
         run: |
