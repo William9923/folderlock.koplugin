@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-20
+
+### Added
+
+- **Manage locked folders** from the Folder Lock menu. The list shows explicit lock paths in sorted order, has an empty state, and refreshes after password-confirmed removal.
+
+### Fixed
+
+- Lock removal now deletes the exact registry entry that was authenticated instead of resolving its path again, preventing a changed path or symlink from removing a different folder's lock.
+
 ## [0.5.1] - 2026-07-04
 
 ### Fixed
