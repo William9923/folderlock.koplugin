@@ -368,6 +368,42 @@ describe("FolderLock plugin", function()
 		assert.is_nil(find_password_dialog())
 	end)
 
+	it("shares attempt state across FileManager plugin instances", function()
+		local locked_path = ffiUtil.realpath(locked_dir) or locked_dir
+		seed_registry({ [locked_path] = djb2_hash("secret123") })
+		create_filemanager(test_root)
+
+		local first_plugin = require("pluginloader"):getPluginInstance("folderlock")
+		fm.file_chooser:changeToPath(locked_dir)
+		fastforward_ui_events()
+		for attempt = 1, 2 do
+			local dialog = find_password_dialog()
+			assert.is_not_nil(dialog)
+			dialog:setInputText("wrong-password")
+			dialog.buttons[1][2].callback()
+			fastforward_ui_events()
+		end
+		assert.are.equal(2, first_plugin.password_attempts[locked_path].failures)
+
+		fm:onClose()
+		fm = nil
+		UIManager:quit()
+		create_filemanager(test_root)
+
+		local second_plugin = require("pluginloader"):getPluginInstance("folderlock")
+		assert.are.equal(first_plugin.password_attempts, second_plugin.password_attempts)
+		local items = get_manage_locked_folders_item().sub_item_table_func()
+		items[1].callback({ item_table = items, updateItems = function() end })
+		fastforward_ui_events()
+		local dialog = find_password_dialog()
+		assert.is_not_nil(dialog)
+		dialog:setInputText("wrong-password")
+		dialog.buttons[1][2].callback()
+		assert.is_nil(find_password_dialog(), "third failure across instances should start cooldown")
+		assert.is_true(second_plugin:getPasswordCooldown(locked_path) > 0)
+		assert.is_not_nil(second_plugin.registry[locked_path])
+	end)
+
 	it("does not persist password-attempt state in the lock registry", function()
 		local locked_path = ffiUtil.realpath(locked_dir) or locked_dir
 		local entries = { [locked_path] = djb2_hash("secret123") }

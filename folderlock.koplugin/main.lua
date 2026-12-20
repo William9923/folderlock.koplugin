@@ -26,6 +26,8 @@ local _password_cooldown = time.s(30)
 local _is_filechooser_patched = false
 local _is_filemanagerutil_patched = false
 local _registry_name = "locks"
+-- FileManager recreates plugins while the class-level access patches keep the first instance alive.
+local _password_attempts = {}
 
 local _defaultOnDenied = function(message)
 	UIManager:show(InfoMessage:new({
@@ -44,7 +46,7 @@ local FolderLock = WidgetContainer:extend({
 
 function FolderLock:init()
 	self.hasher = FolderLockHasher
-	self.password_attempts = {}
+	self.password_attempts = _password_attempts
 	self.loadLocksRegistry(self)
 
 	self.ui.menu:registerToMainMenu(self)
