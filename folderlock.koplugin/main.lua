@@ -184,7 +184,15 @@ function FolderLock:promptUnlockOrBlock(locked_path, on_allowed, on_denied)
 end
 
 function FolderLock:removeLock(path)
-	return self:setLock(path, nil)
+	if self.registry == nil then
+		self:loadLocksRegistry()
+	end
+	if not self.registry[path] then
+		return false
+	end
+	self.registry[path] = nil
+	self:saveLocksRegistry()
+	return true
 end
 function FolderLock:addLock(path, raw_pwd)
 	return self:setLock(path, self.hasher.hash(raw_pwd))

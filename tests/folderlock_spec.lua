@@ -455,6 +455,33 @@ describe("FolderLock plugin", function()
 			assert.is_true(menu.updated)
 		end)
 
+		it("removes the exact registry key without re-normalizing it", function()
+			local parent_path = ffiUtil.realpath(locked_dir) or locked_dir
+			local target_path = ffiUtil.realpath(locked_sub_dir) or locked_sub_dir
+			local target_hash = djb2_hash("target-password")
+			seed_registry({
+				[parent_path] = djb2_hash("selected-password"),
+				[target_path] = target_hash,
+			})
+			create_filemanager(test_root)
+
+			local plugin = require("pluginloader"):getPluginInstance("folderlock")
+			local original_normalize = plugin.hasher.normalize
+			-- Simulate the recorded path now resolving through a symlink to another locked path.
+			plugin.hasher.normalize = function(path)
+				if path == parent_path then
+					return target_path
+				end
+				return original_normalize(path)
+			end
+			local removed = plugin:removeLock(parent_path)
+			plugin.hasher.normalize = original_normalize
+
+			assert.is_true(removed)
+			assert.is_nil(plugin.registry[parent_path])
+			assert.are.equal(target_hash, plugin.registry[target_path])
+		end)
+
 		it("keeps the lock and list unchanged after wrong password or cancel", function()
 			local locked_path = ffiUtil.realpath(locked_dir) or locked_dir
 			local password_hash = djb2_hash("secret123")
