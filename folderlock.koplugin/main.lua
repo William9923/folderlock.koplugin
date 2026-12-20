@@ -184,7 +184,15 @@ function FolderLock:promptUnlockOrBlock(locked_path, on_allowed, on_denied)
 end
 
 function FolderLock:removeLock(path)
-	return self:setLock(path, nil)
+	if self.registry == nil then
+		self:loadLocksRegistry()
+	end
+	if not self.registry[path] then
+		return false
+	end
+	self.registry[path] = nil
+	self:saveLocksRegistry()
+	return true
 end
 function FolderLock:addLock(path, raw_pwd)
 	return self:setLock(path, self.hasher.hash(raw_pwd))
@@ -270,6 +278,12 @@ function FolderLock:getSubMenuItems()
 				}))
 			end,
 		},
+		{
+			text = _("Manage locked folders"),
+			sub_item_table_func = function()
+				return self:getLockedFolderMenuItems()
+			end,
+		},
 		-- TODO: setup menu
 		-- 1. setting up master password
 		-- 2. opening menu for managing all folder locks
@@ -277,6 +291,35 @@ function FolderLock:getSubMenuItems()
 		-- Version submenu
 		table.unpack(FolderLockUpdater.addSubMenu()),
 	}
+end
+
+-- Return explicit locks only; inherited protection is derived from these entries.
+function FolderLock:getLockedFolderMenuItems()
+	local paths = {}
+	for path in pairs(self.registry or {}) do
+		table.insert(paths, path)
+	end
+	table.sort(paths)
+
+	if #paths == 0 then
+		return { { text = _("No locked folders"), enabled = false } }
+	end
+
+	local items = {}
+	for _, path in ipairs(paths) do
+		table.insert(items, {
+			text = path,
+			keep_menu_open = true,
+			callback = function(touchmenu_instance)
+				self:promptUnlockFolderDialog(path, function()
+					touchmenu_instance.item_table = self:getLockedFolderMenuItems()
+					touchmenu_instance.page = 1
+					touchmenu_instance:updateItems()
+				end)
+			end,
+		})
+	end
+	return items
 end
 
 -- Lock Management logic
