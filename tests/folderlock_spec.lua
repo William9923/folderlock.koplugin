@@ -292,25 +292,104 @@ describe("FolderLock plugin", function()
 		end
 	end)
 
-	it("scenario: ancestor lock on parent blocks child path and prompts", function()
-		-- Lock parent folder, attempt to enter child folder
-		seed_registry({
-			[ffiUtil.realpath(locked_dir) or locked_dir] = djb2_hash("secret123"),
-		})
-
+	it("scenario: inherited parent lock verifies its password when entering a child", function()
+		local parent_path = ffiUtil.realpath(locked_dir) or locked_dir
+		local child_path = ffiUtil.realpath(locked_sub_dir) or locked_sub_dir
+		seed_registry({ [parent_path] = djb2_hash("parent-password") })
 		create_filemanager(test_root)
 
 		local before = ffiUtil.realpath(fm.file_chooser.path) or fm.file_chooser.path
-
 		fm.file_chooser:changeToPath(locked_sub_dir)
 		fastforward_ui_events()
 
-		local after = ffiUtil.realpath(fm.file_chooser.path) or fm.file_chooser.path
-		assert.are.equal(before, after, "child path should be blocked by parent lock")
+		local dialog = find_password_dialog()
+		assert.is_not_nil(dialog, "password dialog should appear for child path protected by parent")
+		dialog:setInputText("wrong-password")
+		dialog.buttons[1][2].callback()
+		fastforward_ui_events()
+		assert.is_not_nil(find_password_dialog(), "wrong password must not allow inherited access")
+		assert.are.equal(before, ffiUtil.realpath(fm.file_chooser.path) or fm.file_chooser.path)
+
+		dialog = find_password_dialog()
+		dialog:setInputText("parent-password")
+		dialog.buttons[1][2].callback()
+		fastforward_ui_events()
+		assert.are.equal(child_path, ffiUtil.realpath(fm.file_chooser.path) or fm.file_chooser.path)
+	end)
+
+	it("scenario: missing matched lock hash denies inherited access", function()
+		local parent_path = ffiUtil.realpath(locked_dir) or locked_dir
+		seed_registry({ [parent_path] = djb2_hash("parent-password") })
+		create_filemanager(test_root)
+
+		local before = ffiUtil.realpath(fm.file_chooser.path) or fm.file_chooser.path
+		fm.file_chooser:changeToPath(locked_sub_dir)
+		fastforward_ui_events()
 
 		local dialog = find_password_dialog()
-		assert.is_not_nil(dialog, "password dialog should appear for child path when parent is locked")
-		UIManager:close(dialog)
+		assert.is_not_nil(dialog)
+		local plugin = require("pluginloader"):getPluginInstance("folderlock")
+		plugin.registry[parent_path] = nil
+		dialog:setInputText("anything")
+		dialog.buttons[1][2].callback()
+		fastforward_ui_events()
+
+		assert.is_nil(find_password_dialog(), "stale prompt should close when its lock entry is missing")
+		assert.are.equal(before, ffiUtil.realpath(fm.file_chooser.path) or fm.file_chooser.path)
+	end)
+
+	it("scenario: inherited parent lock verifies before opening a file", function()
+		local parent_path = ffiUtil.realpath(locked_dir) or locked_dir
+		local child_book = locked_sub_dir .. "/book.txt"
+		local book = assert(io.open(child_book, "w"))
+		book:write("test book")
+		book:close()
+		seed_registry({ [parent_path] = djb2_hash("parent-password") })
+		create_filemanager(test_root)
+		local opened_file
+		fm.openFile = function(_, file) opened_file = file end
+
+		local FileManagerUtil = require("apps/filemanager/filemanagerutil")
+		FileManagerUtil.openFile(fm, child_book, nil, true)
+		fastforward_ui_events()
+		local dialog = find_password_dialog()
+		assert.is_not_nil(dialog, "opening a file under a locked parent should prompt")
+		dialog:setInputText("wrong-password")
+		dialog.buttons[1][2].callback()
+		fastforward_ui_events()
+		assert.is_nil(opened_file, "wrong parent password must not open inherited file")
+		assert.is_not_nil(find_password_dialog(), "wrong parent password should leave the prompt available")
+
+		dialog = find_password_dialog()
+		dialog:setInputText("parent-password")
+		dialog.buttons[1][2].callback()
+		fastforward_ui_events()
+		assert.are.equal(child_book, opened_file)
+	end)
+
+	it("scenario: explicit child lock takes precedence over locked parent", function()
+		local parent_path = ffiUtil.realpath(locked_dir) or locked_dir
+		local child_path = ffiUtil.realpath(locked_sub_dir) or locked_sub_dir
+		seed_registry({
+			[parent_path] = djb2_hash("parent-password"),
+			[child_path] = djb2_hash("child-password"),
+		})
+		create_filemanager(test_root)
+
+		fm.file_chooser:changeToPath(locked_sub_dir)
+		fastforward_ui_events()
+		local dialog = find_password_dialog()
+		assert.is_not_nil(dialog)
+		dialog:setInputText("parent-password")
+		dialog.buttons[1][2].callback()
+		fastforward_ui_events()
+		assert.is_not_nil(find_password_dialog(), "parent password must not override explicit child lock")
+
+		dialog = find_password_dialog()
+		dialog:setInputText("child-password")
+		dialog.buttons[1][2].callback()
+		fastforward_ui_events()
+		assert.are.equal(child_path, ffiUtil.realpath(fm.file_chooser.path) or fm.file_chooser.path)
 	end)
 
 	it("scenario: lock enforcement persists after FileManager/plugin re-init", function()

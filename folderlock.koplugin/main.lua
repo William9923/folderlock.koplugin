@@ -154,9 +154,8 @@ function FolderLock:promptUnlockOrBlock(locked_path, on_allowed, on_denied)
 						local hash = self.hasher.hash(input)
 						local stored = self:retrieveLockedFolderKey(locked_path)
 						if not stored then
-							-- NOTE: no stored hash (shouldn't happen), allow through
 							UIManager:close(dialog)
-							on_allowed()
+							on_denied()
 							return
 						end
 
@@ -227,7 +226,7 @@ function FolderLock:patchFileChooser()
 			local locked_path = self:checkFolderLock(real_path)
 
 			if locked_path ~= nil then
-				self:promptUnlockOrBlock(path, function()
+				self:promptUnlockOrBlock(locked_path, function()
 					orig_changeToPath(self_fc, path, focused_path)
 				end, _defaultOnDenied)
 			else
@@ -255,7 +254,7 @@ function FolderLock:patchFileManagerUtil()
 
 			-- only prompt if approaching the locked folder from outside
 			if locked_path ~= nil and not self:isPathInside(ui.file_chooser.path, locked_path) then
-				self:promptUnlockOrBlock(path, function()
+				self:promptUnlockOrBlock(locked_path, function()
 					orig_openFile(ui, file, caller_pre_callback, no_dialog)
 				end, _defaultOnDenied)
 			else
