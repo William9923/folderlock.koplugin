@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-20
+
+### Added
+
+- **Password attempt throttling** — three incorrect attempts for a lock start a 30-second cooldown across folder access, file opening, and lock removal. Further attempts show the remaining time. Cooldown state is in memory and resets when KOReader restarts.
+
+### Fixed
+
+- **Inherited lock verification** — password checks now use the matched parent or explicit child lock, and deny access if its registry entry is missing.
+- **E2E cache portability** — key KOReader build caches by compiler and native CPU features to avoid SIGILL from reusing incompatible `-march=native` binaries.
+
 ## [0.6.0] - 2026-12-20
 
 ### Added
@@ -136,6 +147,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Set `LD_LIBRARY_PATH` for cmake SDL3 try_run in CI
 
+[0.7.0]: https://github.com/William9923/folderlock.koplugin/releases/tag/0.7.0
 [0.5.0-alpha]: https://github.com/William9923/folderlock.koplugin/releases/tag/0.5.0-alpha
 [0.4.0-alpha]: https://github.com/William9923/folderlock.koplugin/releases/tag/0.4.0-alpha
 [0.2.1]: https://github.com/William9923/folderlock.koplugin/releases/tag/0.2.1
