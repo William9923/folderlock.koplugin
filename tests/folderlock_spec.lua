@@ -489,6 +489,59 @@ describe("FolderLock plugin", function()
 			assert.are.equal(items, menu.item_table)
 			assert.is_nil(menu.updated)
 		end)
+
+		it("keeps an explicit child lock enforced after removing its parent", function()
+			local parent_path = ffiUtil.realpath(locked_dir) or locked_dir
+			local child_path = ffiUtil.realpath(locked_sub_dir) or locked_sub_dir
+			local child_book = locked_sub_dir .. "/book.txt"
+			local book = assert(io.open(child_book, "w"))
+			book:write("test book")
+			book:close()
+			seed_registry({
+				[parent_path] = djb2_hash("parent-password"),
+				[child_path] = djb2_hash("child-password"),
+			})
+			create_filemanager(test_root)
+
+			local items = get_manage_locked_folders_item().sub_item_table_func()
+			local menu = {
+				item_table = items,
+				page = 1,
+				updateItems = function(self) self.updated = true end,
+			}
+			items[1].callback(menu)
+			fastforward_ui_events()
+
+			local dialog = find_password_dialog()
+			assert.is_not_nil(dialog)
+			dialog:setInputText("parent-password")
+			dialog.buttons[1][2].callback()
+			fastforward_ui_events()
+
+			local plugin = require("pluginloader"):getPluginInstance("folderlock")
+			assert.is_nil(plugin.registry[parent_path])
+			assert.is_not_nil(plugin.registry[child_path])
+			assert.are.equal(child_path, menu.item_table[1].text)
+
+			local FileManagerUtil = require("apps/filemanager/filemanagerutil")
+			FileManagerUtil.openFile(fm, child_book, nil, true)
+			fastforward_ui_events()
+			dialog = find_password_dialog()
+			assert.is_not_nil(dialog, "opening a book inside the explicit child lock should prompt")
+			UIManager:close(dialog)
+
+			local before = ffiUtil.realpath(fm.file_chooser.path) or fm.file_chooser.path
+			fm.file_chooser:changeToPath(locked_sub_dir)
+			fastforward_ui_events()
+			assert.are.equal(before, ffiUtil.realpath(fm.file_chooser.path) or fm.file_chooser.path)
+
+			dialog = find_password_dialog()
+			assert.is_not_nil(dialog, "navigating into the explicit child lock should prompt")
+			dialog:setInputText("child-password")
+			dialog.buttons[1][2].callback()
+			fastforward_ui_events()
+			assert.are.equal(child_path, ffiUtil.realpath(fm.file_chooser.path) or fm.file_chooser.path)
+		end)
 	end)
 
 	describe("Update system", function()
