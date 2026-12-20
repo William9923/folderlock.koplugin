@@ -19,14 +19,19 @@ local _ = require("gettext")
 
 local FolderLockUpdater = require("util/folderlock_updater")
 local FolderLockHasher = require("util/folderlock_hasher")
+local time = require("ui/time")
 
+local _max_password_attempts = 3
+local _password_cooldown = time.s(30)
 local _is_filechooser_patched = false
 local _is_filemanagerutil_patched = false
 local _registry_name = "locks"
+-- FileManager recreates plugins while the class-level access patches keep the first instance alive.
+local _password_attempts = {}
 
-local _defaultOnDenied = function()
+local _defaultOnDenied = function(message)
 	UIManager:show(InfoMessage:new({
-		text = _("Access Denied"),
+		text = message or _("Access Denied"),
 		timeout = 2,
 	}))
 end
@@ -41,6 +46,7 @@ local FolderLock = WidgetContainer:extend({
 
 function FolderLock:init()
 	self.hasher = FolderLockHasher
+	self.password_attempts = _password_attempts
 	self.loadLocksRegistry(self)
 
 	self.ui.menu:registerToMainMenu(self)
@@ -123,12 +129,47 @@ function FolderLock:retrieveLockedFolderKey(locked_folder_path)
 	return self.registry[locked_folder_path]
 end
 
+function FolderLock:getPasswordCooldown(locked_path)
+	local state = self.password_attempts[locked_path]
+	if not state or not state.cooldown_until then
+		return 0
+	end
+
+	local remaining = state.cooldown_until - time.now()
+	if remaining <= 0 then
+		self.password_attempts[locked_path] = nil
+		return 0
+	end
+	return math.ceil(time.to_s(remaining))
+end
+
+function FolderLock:recordFailedPasswordAttempt(locked_path)
+	local state = self.password_attempts[locked_path] or { failures = 0 }
+	state.failures = state.failures + 1
+	if state.failures >= _max_password_attempts then
+		state.failures = 0
+		state.cooldown_until = time.now() + _password_cooldown
+	end
+	self.password_attempts[locked_path] = state
+	return self:getPasswordCooldown(locked_path)
+end
+
+local function cooldownMessage(seconds)
+	return string.format(_("Too many incorrect password attempts. Try again in %d seconds."), seconds)
+end
+
 --- If `path` is inside a locked tree, show a password dialog.
 --- On correct password (or if already unlocked) call `on_allowed`.
 --- On Cancel call `on_denied`.
 function FolderLock:promptUnlockOrBlock(locked_path, on_allowed, on_denied)
 	assert(on_allowed ~= nil, "on_allowed callback must exist")
 	assert(on_denied ~= nil, "on_denied callback must exist")
+
+	local remaining = self:getPasswordCooldown(locked_path)
+	if remaining > 0 then
+		on_denied(cooldownMessage(remaining))
+		return
+	end
 
 	-- locked: show password dialog
 	local dialog
@@ -150,23 +191,36 @@ function FolderLock:promptUnlockOrBlock(locked_path, on_allowed, on_denied)
 					text = _("Enter"),
 					is_enter_default = true,
 					callback = function()
+						local remaining = self:getPasswordCooldown(locked_path)
+						if remaining > 0 then
+							UIManager:close(dialog)
+							on_denied(cooldownMessage(remaining))
+							return
+						end
+
 						local input = dialog:getInputText()
 						local hash = self.hasher.hash(input)
 						local stored = self:retrieveLockedFolderKey(locked_path)
 						if not stored then
-							-- NOTE: no stored hash (shouldn't happen), allow through
 							UIManager:close(dialog)
-							on_allowed()
+							on_denied()
 							return
 						end
 
 						if hash == stored then
+							self.password_attempts[locked_path] = nil
 							UIManager:close(dialog)
 							on_allowed()
 							return
 						end
 
-						-- TODO: implement max attempt
+						remaining = self:recordFailedPasswordAttempt(locked_path)
+						if remaining > 0 then
+							UIManager:close(dialog)
+							on_denied(cooldownMessage(remaining))
+							return
+						end
+
 						UIManager:show(InfoMessage:new({
 							text = _("Incorrect password"),
 							timeout = 2,
@@ -227,7 +281,7 @@ function FolderLock:patchFileChooser()
 			local locked_path = self:checkFolderLock(real_path)
 
 			if locked_path ~= nil then
-				self:promptUnlockOrBlock(path, function()
+				self:promptUnlockOrBlock(locked_path, function()
 					orig_changeToPath(self_fc, path, focused_path)
 				end, _defaultOnDenied)
 			else
@@ -255,7 +309,7 @@ function FolderLock:patchFileManagerUtil()
 
 			-- only prompt if approaching the locked folder from outside
 			if locked_path ~= nil and not self:isPathInside(ui.file_chooser.path, locked_path) then
-				self:promptUnlockOrBlock(path, function()
+				self:promptUnlockOrBlock(locked_path, function()
 					orig_openFile(ui, file, caller_pre_callback, no_dialog)
 				end, _defaultOnDenied)
 			else
@@ -417,6 +471,12 @@ end
 function FolderLock:promptUnlockFolderDialog(path, on_success)
 	assert(on_success ~= nil, "on_success callback must exist")
 
+	local remaining = self:getPasswordCooldown(path)
+	if remaining > 0 then
+		_defaultOnDenied(cooldownMessage(remaining))
+		return
+	end
+
 	local unlock_dialog
 	unlock_dialog = InputDialog:new({
 		title = _("Unlock folder"),
@@ -436,17 +496,30 @@ function FolderLock:promptUnlockFolderDialog(path, on_success)
 					text = _("Unlock"),
 					is_enter_default = true,
 					callback = function()
+						local remaining = self:getPasswordCooldown(path)
+						if remaining > 0 then
+							UIManager:close(unlock_dialog)
+							_defaultOnDenied(cooldownMessage(remaining))
+							return
+						end
+
 						local input = unlock_dialog:getInputText()
 						local hash = self.hasher.hash(input)
 						local stored = self:retrieveLockedFolderKey(path)
 						if hash ~= stored then
-							-- TODO: implement max attempt
+							remaining = self:recordFailedPasswordAttempt(path)
+							if remaining > 0 then
+								UIManager:close(unlock_dialog)
+								_defaultOnDenied(cooldownMessage(remaining))
+								return
+							end
 							UIManager:show(InfoMessage:new({
 								text = _("Incorrect password"),
 								timeout = 2,
 							}))
 							return
 						end
+						self.password_attempts[path] = nil
 						UIManager:close(unlock_dialog)
 						local ok = self:removeLock(path)
 						if not ok then

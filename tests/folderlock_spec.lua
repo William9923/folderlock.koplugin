@@ -1,5 +1,5 @@
 describe("FolderLock plugin", function()
-	local DataStorage, FileManager, Screen, UIManager, lfs, ffiUtil, LuaSettings, makePath
+	local DataStorage, FileManager, Screen, UIManager, lfs, ffiUtil, LuaSettings, makePath, Time
 	local test_root, open_dir, locked_dir, locked_sub_dir, registry_file
 	local fm
 	local test_idx = 0
@@ -86,6 +86,15 @@ describe("FolderLock plugin", function()
 		return nil
 	end
 
+	local function find_info_message_containing(text)
+		for widget in UIManager:topdown_widgets_iter() do
+			if type(widget) == "table" and type(widget.text) == "string" and widget.text:find(text, 1, true) then
+				return widget
+			end
+		end
+		return nil
+	end
+
 	local function get_manage_locked_folders_item()
 		local plugin = require("pluginloader"):getPluginInstance("folderlock")
 		for _, item in ipairs(plugin:getSubMenuItems()) do
@@ -104,6 +113,7 @@ describe("FolderLock plugin", function()
 		lfs = require("libs/libkoreader-lfs")
 		ffiUtil = require("ffi/util")
 		LuaSettings = require("luasettings")
+		Time = require("ui/time")
 		makePath = require("util").makePath
 
 		registry_file = DataStorage:getSettingsDir() .. "/folderlock_registry.lua"
@@ -292,25 +302,296 @@ describe("FolderLock plugin", function()
 		end
 	end)
 
-	it("scenario: ancestor lock on parent blocks child path and prompts", function()
-		-- Lock parent folder, attempt to enter child folder
-		seed_registry({
-			[ffiUtil.realpath(locked_dir) or locked_dir] = djb2_hash("secret123"),
-		})
+	it("throttles after three failures and reports the current cooldown", function()
+		local locked_path = ffiUtil.realpath(locked_dir) or locked_dir
+		seed_registry({ [locked_path] = djb2_hash("secret123") })
+		create_filemanager(test_root)
 
+		local plugin = require("pluginloader"):getPluginInstance("folderlock")
+		fm.file_chooser:changeToPath(locked_dir)
+		fastforward_ui_events()
+		for attempt = 1, 3 do
+			local dialog = find_password_dialog()
+			assert.is_not_nil(dialog)
+			dialog:setInputText("wrong-password")
+			dialog.buttons[1][2].callback()
+			if attempt < 3 then
+				fastforward_ui_events()
+				assert.is_not_nil(find_password_dialog())
+				assert.are.equal(attempt, plugin.password_attempts[locked_path].failures)
+			end
+		end
+
+		assert.is_nil(find_password_dialog(), "third failure should close the password prompt")
+		local notice = find_info_message_containing("Try again in")
+		assert.is_not_nil(notice, "third failure should show the cooldown")
+		assert.is_truthy(notice.text:find("30 seconds", 1, true))
+		UIManager:close(notice)
+		local remaining = plugin:getPasswordCooldown(locked_path)
+		assert.is_true(remaining > 0 and remaining <= 30, "third failure should start a 30-second cooldown")
+		assert.are.equal(0, plugin:getPasswordCooldown("another-lock"))
+
+		plugin.password_attempts[locked_path].cooldown_until = Time.now() + Time.s(15)
+		local denied_message
+		plugin:promptUnlockOrBlock(locked_path, function() error("cooldown allowed access") end, function(message)
+			denied_message = message
+		end)
+		assert.is_truthy(denied_message:find("15 seconds", 1, true))
+		assert.is_nil(find_password_dialog(), "cooldown should block before showing a prompt")
+
+		plugin.password_attempts[locked_path].cooldown_until = Time.now() - Time.s(1)
+		assert.are.equal(0, plugin:getPasswordCooldown(locked_path), "expired cooldown should clear the failure state")
+
+		local allowed = false
+		plugin:promptUnlockOrBlock(locked_path, function() allowed = true end, function() end)
+		local dialog = find_password_dialog()
+		assert.is_not_nil(dialog, "expired cooldown should allow a new password prompt")
+		plugin.password_attempts[locked_path] = { failures = 2 }
+		dialog:setInputText("secret123")
+		dialog.buttons[1][2].callback()
+		fastforward_ui_events()
+		assert.is_true(allowed)
+		assert.is_nil(plugin.password_attempts[locked_path], "successful password should clear failures")
+
+		allowed = false
+		plugin:promptUnlockOrBlock(locked_path, function() allowed = true end, function(message)
+			denied_message = message
+		end)
+		dialog = find_password_dialog()
+		assert.is_not_nil(dialog)
+		plugin.password_attempts[locked_path] = { failures = 0, cooldown_until = Time.now() + Time.s(15) }
+		dialog:setInputText("secret123")
+		dialog.buttons[1][2].callback()
+		fastforward_ui_events()
+		assert.is_false(allowed, "cooldown should be rechecked when submitting an open prompt")
+		assert.is_truthy(denied_message:find("15 seconds", 1, true))
+		assert.is_nil(find_password_dialog())
+	end)
+
+	it("shares attempt state across FileManager plugin instances", function()
+		local locked_path = ffiUtil.realpath(locked_dir) or locked_dir
+		seed_registry({ [locked_path] = djb2_hash("secret123") })
+		create_filemanager(test_root)
+
+		local first_plugin = require("pluginloader"):getPluginInstance("folderlock")
+		fm.file_chooser:changeToPath(locked_dir)
+		fastforward_ui_events()
+		for attempt = 1, 2 do
+			local dialog = find_password_dialog()
+			assert.is_not_nil(dialog)
+			dialog:setInputText("wrong-password")
+			dialog.buttons[1][2].callback()
+			fastforward_ui_events()
+		end
+		assert.are.equal(2, first_plugin.password_attempts[locked_path].failures)
+
+		fm:onClose()
+		fm = nil
+		UIManager:quit()
+		create_filemanager(test_root)
+
+		local second_plugin = require("pluginloader"):getPluginInstance("folderlock")
+		assert.are.equal(first_plugin.password_attempts, second_plugin.password_attempts)
+		local items = get_manage_locked_folders_item().sub_item_table_func()
+		items[1].callback({ item_table = items, updateItems = function() end })
+		fastforward_ui_events()
+		local dialog = find_password_dialog()
+		assert.is_not_nil(dialog)
+		dialog:setInputText("wrong-password")
+		dialog.buttons[1][2].callback()
+		assert.is_nil(find_password_dialog(), "third failure across instances should start cooldown")
+		assert.is_true(second_plugin:getPasswordCooldown(locked_path) > 0)
+		assert.is_not_nil(second_plugin.registry[locked_path])
+	end)
+
+	it("does not persist password-attempt state in the lock registry", function()
+		local locked_path = ffiUtil.realpath(locked_dir) or locked_dir
+		local entries = { [locked_path] = djb2_hash("secret123") }
+		seed_registry(entries)
+		create_filemanager(test_root)
+
+		local plugin = require("pluginloader"):getPluginInstance("folderlock")
+		fm.file_chooser:changeToPath(locked_dir)
+		fastforward_ui_events()
+		local dialog = find_password_dialog()
+		assert.is_not_nil(dialog)
+		dialog:setInputText("wrong-password")
+		dialog.buttons[1][2].callback()
+		fastforward_ui_events()
+		assert.are.equal(1, plugin.password_attempts[locked_path].failures)
+
+		plugin:saveLocksRegistry()
+		local persisted = LuaSettings:open(registry_file)
+		assert.are.same({ locks = entries }, persisted.data)
+	end)
+
+	it("applies cooldown to inherited navigation while leaving other locks available", function()
+		local parent_path = ffiUtil.realpath(locked_dir) or locked_dir
+		local other_lock_path = ffiUtil.realpath(open_dir) or open_dir
+		seed_registry({
+			[parent_path] = djb2_hash("parent-password"),
+			[other_lock_path] = djb2_hash("other-password"),
+		})
+		create_filemanager(test_root)
+
+		local plugin = require("pluginloader"):getPluginInstance("folderlock")
+		plugin.password_attempts[parent_path] = { failures = 0, cooldown_until = Time.now() + Time.s(30) }
+		local before = ffiUtil.realpath(fm.file_chooser.path) or fm.file_chooser.path
+		fm.file_chooser:changeToPath(locked_sub_dir)
+		fastforward_ui_events()
+		assert.is_nil(find_password_dialog(), "inherited path must not prompt during cooldown")
+		assert.are.equal(before, ffiUtil.realpath(fm.file_chooser.path) or fm.file_chooser.path)
+
+		fm.file_chooser:changeToPath(open_dir)
+		fastforward_ui_events()
+		local dialog = find_password_dialog()
+		assert.is_not_nil(dialog, "a different lock must not inherit the parent's cooldown")
+		dialog:setInputText("other-password")
+		dialog.buttons[1][2].callback()
+		fastforward_ui_events()
+		assert.are.equal(other_lock_path, ffiUtil.realpath(fm.file_chooser.path) or fm.file_chooser.path)
+
+		fm.file_chooser:changeToPath(test_root)
+		plugin.password_attempts[parent_path].cooldown_until = Time.now() - Time.s(1)
+		fm.file_chooser:changeToPath(locked_sub_dir)
+		fastforward_ui_events()
+		dialog = find_password_dialog()
+		assert.is_not_nil(dialog, "navigation should prompt after cooldown expires")
+		dialog:setInputText("parent-password")
+		dialog.buttons[1][2].callback()
+		fastforward_ui_events()
+		local child_path = ffiUtil.realpath(locked_sub_dir) or locked_sub_dir
+		assert.are.equal(child_path, ffiUtil.realpath(fm.file_chooser.path) or fm.file_chooser.path)
+	end)
+
+	it("applies cooldown to inherited file opening", function()
+		local parent_path = ffiUtil.realpath(locked_dir) or locked_dir
+		local child_book = locked_sub_dir .. "/book.txt"
+		local book = assert(io.open(child_book, "w"))
+		book:write("test book")
+		book:close()
+		seed_registry({ [parent_path] = djb2_hash("parent-password") })
+		create_filemanager(test_root)
+
+		local plugin = require("pluginloader"):getPluginInstance("folderlock")
+		plugin.password_attempts[parent_path] = { failures = 0, cooldown_until = Time.now() + Time.s(30) }
+		local opened_file
+		fm.openFile = function(_, file) opened_file = file end
+		local FileManagerUtil = require("apps/filemanager/filemanagerutil")
+		FileManagerUtil.openFile(fm, child_book, nil, true)
+		fastforward_ui_events()
+		assert.is_nil(find_password_dialog(), "file must not prompt during cooldown")
+		assert.is_nil(opened_file, "file must remain closed during cooldown")
+
+		plugin.password_attempts[parent_path].cooldown_until = Time.now() - Time.s(1)
+		FileManagerUtil.openFile(fm, child_book, nil, true)
+		fastforward_ui_events()
+		local dialog = find_password_dialog()
+		assert.is_not_nil(dialog, "file opening should prompt after cooldown expires")
+		dialog:setInputText("parent-password")
+		dialog.buttons[1][2].callback()
+		fastforward_ui_events()
+		assert.are.equal(child_book, opened_file)
+	end)
+
+	it("scenario: inherited parent lock verifies its password when entering a child", function()
+		local parent_path = ffiUtil.realpath(locked_dir) or locked_dir
+		local child_path = ffiUtil.realpath(locked_sub_dir) or locked_sub_dir
+		seed_registry({ [parent_path] = djb2_hash("parent-password") })
 		create_filemanager(test_root)
 
 		local before = ffiUtil.realpath(fm.file_chooser.path) or fm.file_chooser.path
-
 		fm.file_chooser:changeToPath(locked_sub_dir)
 		fastforward_ui_events()
 
-		local after = ffiUtil.realpath(fm.file_chooser.path) or fm.file_chooser.path
-		assert.are.equal(before, after, "child path should be blocked by parent lock")
+		local dialog = find_password_dialog()
+		assert.is_not_nil(dialog, "password dialog should appear for child path protected by parent")
+		dialog:setInputText("wrong-password")
+		dialog.buttons[1][2].callback()
+		fastforward_ui_events()
+		assert.is_not_nil(find_password_dialog(), "wrong password must not allow inherited access")
+		assert.are.equal(before, ffiUtil.realpath(fm.file_chooser.path) or fm.file_chooser.path)
+
+		dialog = find_password_dialog()
+		dialog:setInputText("parent-password")
+		dialog.buttons[1][2].callback()
+		fastforward_ui_events()
+		assert.are.equal(child_path, ffiUtil.realpath(fm.file_chooser.path) or fm.file_chooser.path)
+	end)
+
+	it("scenario: missing matched lock hash denies inherited access", function()
+		local parent_path = ffiUtil.realpath(locked_dir) or locked_dir
+		seed_registry({ [parent_path] = djb2_hash("parent-password") })
+		create_filemanager(test_root)
+
+		local before = ffiUtil.realpath(fm.file_chooser.path) or fm.file_chooser.path
+		fm.file_chooser:changeToPath(locked_sub_dir)
+		fastforward_ui_events()
 
 		local dialog = find_password_dialog()
-		assert.is_not_nil(dialog, "password dialog should appear for child path when parent is locked")
-		UIManager:close(dialog)
+		assert.is_not_nil(dialog)
+		local plugin = require("pluginloader"):getPluginInstance("folderlock")
+		plugin.registry[parent_path] = nil
+		dialog:setInputText("anything")
+		dialog.buttons[1][2].callback()
+		fastforward_ui_events()
+
+		assert.is_nil(find_password_dialog(), "stale prompt should close when its lock entry is missing")
+		assert.are.equal(before, ffiUtil.realpath(fm.file_chooser.path) or fm.file_chooser.path)
+	end)
+
+	it("scenario: inherited parent lock verifies before opening a file", function()
+		local parent_path = ffiUtil.realpath(locked_dir) or locked_dir
+		local child_book = locked_sub_dir .. "/book.txt"
+		local book = assert(io.open(child_book, "w"))
+		book:write("test book")
+		book:close()
+		seed_registry({ [parent_path] = djb2_hash("parent-password") })
+		create_filemanager(test_root)
+		local opened_file
+		fm.openFile = function(_, file) opened_file = file end
+
+		local FileManagerUtil = require("apps/filemanager/filemanagerutil")
+		FileManagerUtil.openFile(fm, child_book, nil, true)
+		fastforward_ui_events()
+		local dialog = find_password_dialog()
+		assert.is_not_nil(dialog, "opening a file under a locked parent should prompt")
+		dialog:setInputText("wrong-password")
+		dialog.buttons[1][2].callback()
+		fastforward_ui_events()
+		assert.is_nil(opened_file, "wrong parent password must not open inherited file")
+		assert.is_not_nil(find_password_dialog(), "wrong parent password should leave the prompt available")
+
+		dialog = find_password_dialog()
+		dialog:setInputText("parent-password")
+		dialog.buttons[1][2].callback()
+		fastforward_ui_events()
+		assert.are.equal(child_book, opened_file)
+	end)
+
+	it("scenario: explicit child lock takes precedence over locked parent", function()
+		local parent_path = ffiUtil.realpath(locked_dir) or locked_dir
+		local child_path = ffiUtil.realpath(locked_sub_dir) or locked_sub_dir
+		seed_registry({
+			[parent_path] = djb2_hash("parent-password"),
+			[child_path] = djb2_hash("child-password"),
+		})
+		create_filemanager(test_root)
+
+		fm.file_chooser:changeToPath(locked_sub_dir)
+		fastforward_ui_events()
+		local dialog = find_password_dialog()
+		assert.is_not_nil(dialog)
+		dialog:setInputText("parent-password")
+		dialog.buttons[1][2].callback()
+		fastforward_ui_events()
+		assert.is_not_nil(find_password_dialog(), "parent password must not override explicit child lock")
+
+		dialog = find_password_dialog()
+		dialog:setInputText("child-password")
+		dialog.buttons[1][2].callback()
+		fastforward_ui_events()
+		assert.are.equal(child_path, ffiUtil.realpath(fm.file_chooser.path) or fm.file_chooser.path)
 	end)
 
 	it("scenario: lock enforcement persists after FileManager/plugin re-init", function()
@@ -480,6 +761,83 @@ describe("FolderLock plugin", function()
 			assert.is_true(removed)
 			assert.is_nil(plugin.registry[parent_path])
 			assert.are.equal(target_hash, plugin.registry[target_path])
+		end)
+
+		it("throttles lock removal after three wrong passwords", function()
+			local locked_path = ffiUtil.realpath(locked_dir) or locked_dir
+			local password_hash = djb2_hash("secret123")
+			seed_registry({ [locked_path] = password_hash })
+			create_filemanager(test_root)
+
+			local plugin = require("pluginloader"):getPluginInstance("folderlock")
+			local items = get_manage_locked_folders_item().sub_item_table_func()
+			local menu = {
+				item_table = items,
+				page = 1,
+				updateItems = function(self) self.updated = true end,
+			}
+			items[1].callback(menu)
+			fastforward_ui_events()
+			for attempt = 1, 3 do
+				local dialog = find_password_dialog()
+				assert.is_not_nil(dialog, "lock removal should prompt before cooldown")
+				dialog:setInputText("wrong-password")
+				dialog.buttons[1][2].callback()
+				if attempt < 3 then
+					fastforward_ui_events()
+					assert.is_not_nil(find_password_dialog())
+				end
+			end
+
+			assert.is_nil(find_password_dialog(), "third failure should close the removal prompt")
+			local notice = find_info_message_containing("Try again in")
+			assert.is_not_nil(notice, "third removal failure should show the cooldown")
+			assert.is_truthy(notice.text:find("30 seconds", 1, true))
+			UIManager:close(notice)
+			assert.are.equal(password_hash, plugin.registry[locked_path])
+			assert.are.equal(0, plugin:getPasswordCooldown("another-lock"))
+
+			items[1].callback(menu)
+			assert.is_nil(find_password_dialog(), "removal should remain blocked during cooldown")
+			notice = find_info_message_containing("Try again in")
+			assert.is_not_nil(notice)
+			UIManager:close(notice)
+
+			plugin.password_attempts[locked_path].cooldown_until = Time.now() + Time.s(15)
+			items[1].callback(menu)
+			notice = find_info_message_containing("Try again in")
+			assert.is_not_nil(notice)
+			assert.is_truthy(notice.text:find("15 seconds", 1, true))
+			UIManager:close(notice)
+
+			plugin.password_attempts[locked_path].cooldown_until = Time.now() - Time.s(1)
+			items[1].callback(menu)
+			fastforward_ui_events()
+			local dialog = find_password_dialog()
+			assert.is_not_nil(dialog, "removal should prompt again after cooldown expires")
+			plugin.password_attempts[locked_path] = { failures = 0, cooldown_until = Time.now() + Time.s(15) }
+			dialog:setInputText("secret123")
+			dialog.buttons[1][2].callback()
+			assert.is_not_nil(plugin.registry[locked_path], "an open removal prompt must recheck cooldown")
+			assert.is_nil(find_password_dialog())
+			notice = find_info_message_containing("Try again in")
+			assert.is_not_nil(notice)
+			assert.is_truthy(notice.text:find("15 seconds", 1, true))
+			UIManager:close(notice)
+
+			plugin.password_attempts[locked_path].cooldown_until = Time.now() - Time.s(1)
+			items[1].callback(menu)
+			fastforward_ui_events()
+			dialog = find_password_dialog()
+			assert.is_not_nil(dialog)
+			dialog:setInputText("secret123")
+			dialog.buttons[1][2].callback()
+			fastforward_ui_events()
+
+			assert.is_nil(plugin.registry[locked_path])
+			assert.is_nil(plugin.password_attempts[locked_path])
+			assert.is_true(menu.updated)
+			assert.are.equal("No locked folders", menu.item_table[1].text)
 		end)
 
 		it("keeps the lock and list unchanged after wrong password or cancel", function()
