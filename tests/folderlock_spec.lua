@@ -368,6 +368,27 @@ describe("FolderLock plugin", function()
 		assert.is_nil(find_password_dialog())
 	end)
 
+	it("does not persist password-attempt state in the lock registry", function()
+		local locked_path = ffiUtil.realpath(locked_dir) or locked_dir
+		local entries = { [locked_path] = djb2_hash("secret123") }
+		seed_registry(entries)
+		create_filemanager(test_root)
+
+		local plugin = require("pluginloader"):getPluginInstance("folderlock")
+		fm.file_chooser:changeToPath(locked_dir)
+		fastforward_ui_events()
+		local dialog = find_password_dialog()
+		assert.is_not_nil(dialog)
+		dialog:setInputText("wrong-password")
+		dialog.buttons[1][2].callback()
+		fastforward_ui_events()
+		assert.are.equal(1, plugin.password_attempts[locked_path].failures)
+
+		plugin:saveLocksRegistry()
+		local persisted = LuaSettings:open(registry_file)
+		assert.are.same({ locks = entries }, persisted.data)
+	end)
+
 	it("applies cooldown to inherited navigation while leaving other locks available", function()
 		local parent_path = ffiUtil.realpath(locked_dir) or locked_dir
 		local other_lock_path = ffiUtil.realpath(open_dir) or open_dir
