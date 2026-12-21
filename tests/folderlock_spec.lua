@@ -191,6 +191,21 @@ describe("FolderLock plugin", function()
 		assert.are.equal(expected, actual)
 	end)
 
+	it("About reports the active password-storage mode", function()
+		create_filemanager(test_root)
+		local plugin = require("pluginloader"):getPluginInstance("folderlock")
+		plugin:getSubMenuItems()[1].callback()
+		fastforward_ui_events()
+		local info = find_info_message_containing("Protect folders")
+		assert.is_not_nil(info)
+		if plugin.hasher.canGenerateModern() then
+			assert.is_truthy(info.text:find("/dev/urandom", 1, true))
+		else
+			assert.is_truthy(info.text:find("legacy DJB2", 1, true))
+		end
+		UIManager:close(info)
+	end)
+
 	it("scenario: unlocked navigation is unaffected even when another folder is locked", function()
 		seed_registry({
 			[ffiUtil.realpath(locked_dir) or locked_dir] = djb2_hash("secret123"),
@@ -296,9 +311,58 @@ describe("FolderLock plugin", function()
 		local after_correct = ffiUtil.realpath(fm.file_chooser.path) or fm.file_chooser.path
 		assert.are.equal(expected, after_correct)
 
+		local plugin = require("pluginloader"):getPluginInstance("folderlock")
+		if plugin.hasher.canGenerateModern() then
+			assert.are.equal("pbkdf2-hmac-sha1", plugin.registry[expected].algorithm)
+			local persisted = LuaSettings:open(registry_file):readSetting("locks")
+			assert.are.same(plugin.registry, persisted, "modern verifier should be persisted")
+		else
+			assert.are.equal(djb2_hash(password), plugin.registry[expected])
+		end
+
 		local leftover_dialog = find_password_dialog()
 		if leftover_dialog then
 			UIManager:close(leftover_dialog)
+		end
+	end)
+
+	it("keeps access working and retries legacy migration after a failed save", function()
+		local password = "secret123"
+		local locked_path = ffiUtil.realpath(locked_dir) or locked_dir
+		local legacy = djb2_hash(password)
+		seed_registry({ [locked_path] = legacy })
+		create_filemanager(test_root)
+
+		local plugin = require("pluginloader"):getPluginInstance("folderlock")
+		local original_flush = plugin.settings.flush
+		plugin.settings.flush = function() end
+
+		fm.file_chooser:changeToPath(locked_dir)
+		fastforward_ui_events()
+		local dialog = find_password_dialog()
+		assert.is_not_nil(dialog)
+		dialog:setInputText(password)
+		dialog.buttons[1][2].callback()
+		fastforward_ui_events()
+		assert.are.equal(locked_path, ffiUtil.realpath(fm.file_chooser.path) or fm.file_chooser.path)
+		assert.are.equal(legacy, plugin.registry[locked_path], "failed migration must retain the legacy verifier")
+		assert.are.equal(legacy, LuaSettings:open(registry_file):readSetting("locks")[locked_path])
+
+		plugin.settings.flush = original_flush
+		fm.file_chooser:changeToPath(test_root)
+		fm.file_chooser:changeToPath(locked_dir)
+		fastforward_ui_events()
+		dialog = find_password_dialog()
+		assert.is_not_nil(dialog)
+		dialog:setInputText(password)
+		dialog.buttons[1][2].callback()
+		fastforward_ui_events()
+
+		if plugin.hasher.canGenerateModern() then
+			assert.are.equal("pbkdf2-hmac-sha1", plugin.registry[locked_path].algorithm)
+			assert.are.same(plugin.registry, LuaSettings:open(registry_file):readSetting("locks"))
+		else
+			assert.are.equal(legacy, plugin.registry[locked_path])
 		end
 	end)
 

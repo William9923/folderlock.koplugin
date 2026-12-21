@@ -46,6 +46,7 @@ local FolderLock = WidgetContainer:extend({
 
 function FolderLock:init()
 	self.hasher = FolderLockHasher
+	self.hasher.initialize()
 	self.password_attempts = _password_attempts
 	self.loadLocksRegistry(self)
 
@@ -65,6 +66,46 @@ end
 function FolderLock:saveLocksRegistry()
 	self.settings:saveSetting(_registry_name, self.registry)
 	self.settings:flush()
+end
+
+local function valuesEqual(a, b)
+	if type(a) ~= type(b) then
+		return false
+	end
+	if type(a) ~= "table" then
+		return a == b
+	end
+	for key, value in pairs(a) do
+		if not valuesEqual(value, b[key]) then
+			return false
+		end
+	end
+	for key in pairs(b) do
+		if a[key] == nil then
+			return false
+		end
+	end
+	return true
+end
+
+function FolderLock:migrateLegacyPassword(path, legacy, modern)
+	if not modern then
+		return false
+	end
+	self.registry[path] = modern
+	local saved = pcall(self.saveLocksRegistry, self)
+	local verified = false
+	if saved then
+		local ok, persisted = pcall(function()
+			return LuaSettings:open(self.settings_file):readSetting(_registry_name)
+		end)
+		verified = ok and valuesEqual(persisted, self.registry)
+	end
+	if not verified then
+		self.registry[path] = legacy
+		self.settings:saveSetting(_registry_name, self.registry)
+	end
+	return verified
 end
 
 -- Generate path ancestor given real path, sorted from the deepest path
@@ -199,7 +240,6 @@ function FolderLock:promptUnlockOrBlock(locked_path, on_allowed, on_denied)
 						end
 
 						local input = dialog:getInputText()
-						local hash = self.hasher.hash(input)
 						local stored = self:retrieveLockedFolderKey(locked_path)
 						if not stored then
 							UIManager:close(dialog)
@@ -207,7 +247,19 @@ function FolderLock:promptUnlockOrBlock(locked_path, on_allowed, on_denied)
 							return
 						end
 
-						if hash == stored then
+						local verified = self.hasher.verify(input, stored)
+						if verified == nil then
+							UIManager:close(dialog)
+							on_denied(_("This lock needs KOReader crypto support. Update KOReader and try again."))
+							return
+						end
+
+						if verified then
+							if type(stored) == "string" and self.hasher.canGenerateModern() then
+								pcall(function()
+									self:migrateLegacyPassword(locked_path, stored, self.hasher.hash(input))
+								end)
+							end
 							self.password_attempts[locked_path] = nil
 							UIManager:close(dialog)
 							on_allowed()
@@ -249,12 +301,16 @@ function FolderLock:removeLock(path)
 	return true
 end
 function FolderLock:addLock(path, raw_pwd)
-	return self:setLock(path, self.hasher.hash(raw_pwd))
+	local ok, password_verifier = pcall(self.hasher.hash, raw_pwd)
+	if not ok or not password_verifier then
+		return false
+	end
+	return self:setLock(path, password_verifier)
 end
 
 function FolderLock:setLock(path, pwd)
 	local normalized = self.hasher.normalize(path)
-	if not normalized then
+	if not normalized or not pwd then
 		return false
 	end
 	if self.registry == nil then
@@ -327,8 +383,16 @@ function FolderLock:getSubMenuItems()
 		{
 			text = _("About"),
 			callback = function()
+				local storage_info
+				if self.hasher.canGenerateModern() then
+					storage_info = _("New locks use PBKDF2-HMAC-SHA1 with salts from /dev/urandom. Legacy locks upgrade after successful access.")
+				elseif self.hasher.hasCrypto() then
+					storage_info = _("Secure random bytes are unavailable; new locks use legacy DJB2. Existing PBKDF2 locks can still be verified.")
+				else
+					storage_info = _("KOReader crypto is unavailable; new locks use legacy DJB2.")
+				end
 				UIManager:show(InfoMessage:new({
-					text = _("Protect folders in KOReader with passwords"),
+					text = _("Protect folders in KOReader with passwords") .. "\n\n" .. storage_info,
 				}))
 			end,
 		},
@@ -504,9 +568,17 @@ function FolderLock:promptUnlockFolderDialog(path, on_success)
 						end
 
 						local input = unlock_dialog:getInputText()
-						local hash = self.hasher.hash(input)
 						local stored = self:retrieveLockedFolderKey(path)
-						if hash ~= stored then
+						local verified = false
+						if stored then
+							verified = self.hasher.verify(input, stored)
+						end
+						if verified == nil then
+							UIManager:close(unlock_dialog)
+							_defaultOnDenied(_("This lock needs KOReader crypto support. Update KOReader and try again."))
+							return
+						end
+						if not verified then
 							remaining = self:recordFailedPasswordAttempt(path)
 							if remaining > 0 then
 								UIManager:close(unlock_dialog)
