@@ -9,10 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.8.0] - 2026-12-21
 
-### Security
+### Added
 
-- Use salted PBKDF2-HMAC-SHA1 password verifiers when KOReader crypto and `/dev/urandom` are available. Existing DJB2 entries migrate after successful access; if modern crypto or secure randomness is unavailable, new locks remain on legacy DJB2. The About screen reports the active storage mode.
-- Modern lock records require KOReader crypto support to verify; unsupported runtimes show a compatibility message instead of treating the password as incorrect.
+- **Stronger password storage** — use salted PBKDF2-HMAC-SHA1 verifiers when KOReader crypto and `/dev/urandom` are available. Existing DJB2 entries migrate after successful access, and the About screen reports the active storage mode.
+
+### Fixed
+
+- Preserve legacy DJB2 behavior when modern crypto or secure randomness is unavailable; show a compatibility message instead of reporting a wrong password for modern records on runtimes without crypto support.
 
 ## [0.7.0] - 2026-12-20
 
