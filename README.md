@@ -27,6 +27,7 @@ folderlock.koplugin is designed to be a privacy barrier, not a software fortress
 - Lock any folder directly from FileManager's long-press context menu
 - Remove a folder lock from the same long-press menu
 - Password prompt when opening locked folders
+- **Stronger password storage where supported:** salted PBKDF2-HMAC-SHA1 with `/dev/urandom`; existing DJB2 entries migrate after successful access. If KOReader crypto or secure randomness is unavailable, new locks use legacy DJB2. The About screen shows the active mode.
 - Parent locks cascade to subfolders automatically
 - **Auto-update** — check for and install new versions from inside KOReader (**Folder Lock → Check for updates**)
 - **File-level access protection** — opening a book that lives inside a locked folder from History, Collections, File Search, or another folder prompts for the folder password before the book opens.
