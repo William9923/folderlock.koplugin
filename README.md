@@ -31,6 +31,7 @@ folderlock.koplugin is designed to be a privacy barrier, not a software fortress
 - Parent locks cascade to subfolders automatically
 - **Auto-update** — check for and install new versions from inside KOReader (**Folder Lock → Check for updates**)
 - **File-level access protection** — opening a book that lives inside a locked folder from History, Collections, File Search, or another folder prompts for the folder password before the book opens.
+- **Optional locked-preview hiding** — Folder Lock can replace titles, covers, and reading-state details with a generic **Locked** row in KOReader History, Collections, and File Search. This is off by default; changing it requires a restart. Other UI plugins can independently use the path-lock query API.
 
 ## Installation
 
@@ -73,6 +74,25 @@ Books inside a locked folder remain protected even when they appear in other pla
 4. The book opens after the password is accepted.
 
 If you cancel the password prompt, the book does not open.
+
+### Hiding previews for locked files
+
+Open **Folder Lock → Hide previews for locked folders**, enable it, and restart KOReader. History, Collections, and File Search then show a generic locked row for protected files; long-press book details are unavailable for those rows. This setting affects Folder Lock's KOReader list integration only. Other UI plugins must opt in separately through the [plugin integration API](#plugin-integration).
+
+This only changes what those screens display. It does not erase cached covers or metadata, encrypt files, or hide them outside KOReader. Generic rows still reveal that a locked item exists and may retain its list position; this is preview masking, not complete metadata isolation.
+
+## Plugin integration
+
+Other KOReader plugins can query whether a path is protected and choose how to hide its preview:
+
+```lua
+local folder_lock = self.ui.folderlock
+if folder_lock and folder_lock:isPathLocked(file_path) then
+	-- Render a generic locked item; keep file_path for the open action.
+end
+```
+
+`isPathLocked` accepts a file or folder path, includes inherited locks, and never prompts for a password. It reports lock state regardless of Folder Lock's own preview settings; each UI integration controls its presentation independently.
 
 ## Roadmap
 

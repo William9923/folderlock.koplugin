@@ -19,6 +19,7 @@ local _ = require("gettext")
 
 local FolderLockUpdater = require("util/folderlock_updater")
 local FolderLockHasher = require("util/folderlock_hasher")
+local FolderLockPreview = require("util/folderlock_preview")
 local time = require("ui/time")
 
 local _max_password_attempts = 3
@@ -26,6 +27,7 @@ local _password_cooldown = time.s(30)
 local _is_filechooser_patched = false
 local _is_filemanagerutil_patched = false
 local _registry_name = "locks"
+local _hide_locked_previews_setting = "hide_locked_previews"
 -- FileManager recreates plugins while the class-level access patches keep the first instance alive.
 local _password_attempts = {}
 
@@ -49,6 +51,19 @@ function FolderLock:init()
 	self.hasher.initialize()
 	self.password_attempts = _password_attempts
 	self.loadLocksRegistry(self)
+	self.hide_locked_previews = self.settings:readSetting(_hide_locked_previews_setting) == true
+	if self.hide_locked_previews then
+		local ok, installed = pcall(FolderLockPreview.install)
+		self.preview_adapter_ready = ok and installed
+		if not self.preview_adapter_ready then
+			self.hide_locked_previews = false
+			self.settings:saveSetting(_hide_locked_previews_setting, false)
+			self.settings:flush()
+			UIManager:show(InfoMessage:new({
+				text = _("Locked preview hiding is unsupported by this KOReader version and was turned off."),
+			}))
+		end
+	end
 
 	self.ui.menu:registerToMainMenu(self)
 	self.patchFileChooser(self)
@@ -152,6 +167,11 @@ function FolderLock:checkFolderLock(path)
 	end
 
 	return nil
+end
+
+-- Public query for other plugins; does not prompt or alter the lock state.
+function FolderLock:isPathLocked(path)
+	return self:checkFolderLock(path) ~= nil
 end
 
 -- Check if `current` path is inside (or equal to) `parent` locked folder
@@ -400,6 +420,19 @@ function FolderLock:getSubMenuItems()
 			text = _("Manage locked folders"),
 			sub_item_table_func = function()
 				return self:getLockedFolderMenuItems()
+			end,
+		},
+		{
+			text = _("Hide previews for locked folders"),
+			help_text = _("Applies to Folder Lock's KOReader lists only. A restart is required after changing this setting."),
+			checked_func = function()
+				return self.hide_locked_previews
+			end,
+			callback = function()
+				self.hide_locked_previews = not self.hide_locked_previews
+				self.settings:saveSetting(_hide_locked_previews_setting, self.hide_locked_previews)
+				self.settings:flush()
+				UIManager:askForRestart()
 			end,
 		},
 		-- TODO: setup menu

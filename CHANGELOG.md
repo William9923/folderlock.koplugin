@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Optional locked-preview hiding** in KOReader History, Collections, and File Search, plus a query-only `isPathLocked(path)` API for other UI plugins to integrate independently.
+
 ## [0.8.0] - 2026-12-21
 
 ### Added
