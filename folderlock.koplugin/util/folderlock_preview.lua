@@ -117,6 +117,7 @@ local function lockedPlaceholder(item, className)
 	local TextWidget = require("ui/widget/textwidget")
 	local Font = require("ui/font")
 	local Size = require("ui/size")
+	local Blitbuffer = require("ffi/blitbuffer")
 	local container = item._underline_container
 	if not container then
 		return false
@@ -125,6 +126,8 @@ local function lockedPlaceholder(item, className)
 		container[1]:free()
 	end
 	local dimen = container.dimen
+	local selected = item.entry.dim
+	local selected_color = selected and Blitbuffer.COLOR_DARK_GRAY or nil
 	if className == "ListMenuItem" then
 		local VerticalGroup = require("ui/widget/verticalgroup")
 		local VerticalSpan = require("ui/widget/verticalspan")
@@ -134,7 +137,7 @@ local function lockedPlaceholder(item, className)
 			VerticalSpan:new({ width = underline_h }),
 			CenterContainer:new({
 				dimen = Geom:new({ w = dimen.w, h = body_h }),
-				TextWidget:new({ text = _("Locked"), face = Font:getFace("cfont", math.max(12, math.floor(body_h * 0.35))) }),
+				TextWidget:new({ text = _("Locked"), face = Font:getFace("cfont", math.max(12, math.floor(body_h * 0.35))), fgcolor = selected_color }),
 			}),
 		})
 	else
@@ -148,13 +151,17 @@ local function lockedPlaceholder(item, className)
 				margin = 0,
 				padding = 0,
 				bordersize = border,
+				dim = selected,
+				color = selected_color,
 				CenterContainer:new({
 					dimen = Geom:new({ w = math.max(1, frame_w - 2 * border), h = math.max(1, dimen.h - 2 * border) }),
-					TextWidget:new({ text = _("Locked"), face = Font:getFace("cfont", math.max(12, math.floor(dimen.h * 0.22))) }),
+					TextWidget:new({ text = _("Locked"), face = Font:getFace("cfont", math.max(12, math.floor(dimen.h * 0.22))), fgcolor = selected_color }),
 				}),
 			}),
 		})
 	end
+	-- CoverBrowser's mosaic paint pass uses filepath to draw Collection markers.
+	item.filepath = ""
 	item.bookinfo_found = true
 	item.has_description = false
 	item.cover_specs = nil
@@ -200,13 +207,19 @@ function FolderLockPreview.install()
 	wrapView(require("apps/filemanager/filemanagercollection"), "onShowColl")
 	wrapView(require("apps/filemanager/filemanagerfilesearcher"), "onShowSearchResults")
 
-	local coverbrowser_enabled = pcall(require, "listmenu")
-	if coverbrowser_enabled then
-		local mosaic = wrapCoverBrowserItem("mosaicmenu", "_updateItemsBuildUI", "MosaicMenuItem")
-		local list = wrapCoverBrowserItem("listmenu", "_updateItemsBuildUI", "ListMenuItem")
-		return mosaic and list
+	local coverbrowser_enabled = false
+	for _, plugin in ipairs(require("pluginloader").enabled_plugins or {}) do
+		if plugin.name == "coverbrowser" then
+			coverbrowser_enabled = true
+			break
+		end
 	end
-	return true
+	if not coverbrowser_enabled then
+		return true
+	end
+	local mosaic = wrapCoverBrowserItem("mosaicmenu", "_updateItemsBuildUI", "MosaicMenuItem")
+	local list = wrapCoverBrowserItem("listmenu", "_updateItemsBuildUI", "ListMenuItem")
+	return mosaic and list
 end
 
 return FolderLockPreview

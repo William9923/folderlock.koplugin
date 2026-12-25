@@ -1114,19 +1114,25 @@ describe("FolderLock plugin", function()
 			local MosaicMenuItem = userpatch.getUpValue(require("mosaicmenu")._updateItemsBuildUI, "MosaicMenuItem")
 			assert.is_true(MosaicMenuItem._folderlock_preview_wrapped)
 			local item = {
-				entry = { _folderlock_hidden = true },
+				entry = { _folderlock_hidden = true, dim = true },
+				filepath = locked_file,
 				_underline_container = { dimen = require("ui/geometry"):new({ w = 100, h = 100 }) },
 			}
 			assert.is_true(MosaicMenuItem.update(item))
 			assert.is_true(item.bookinfo_found)
+			assert.are.equal("", item.filepath)
+			assert.is_true(item._underline_container[1][1].dim)
 			assert.is_not_nil(item._underline_container[1])
 			local ListMenuItem = userpatch.getUpValue(require("listmenu")._updateItemsBuildUI, "ListMenuItem")
 			assert.is_true(ListMenuItem._folderlock_preview_wrapped)
 			local list_item = {
-				entry = { _folderlock_hidden = true },
+				entry = { _folderlock_hidden = true, dim = true },
+				filepath = locked_file,
 				_underline_container = { dimen = require("ui/geometry"):new({ w = 100, h = 50 }) },
 			}
 			assert.is_true(ListMenuItem.update(list_item))
+			assert.are.equal("", list_item.filepath)
+			assert.are.equal(require("ffi/blitbuffer").COLOR_DARK_GRAY, list_item._underline_container[1][2][1].fgcolor)
 			assert.is_not_nil(list_item._underline_container[1])
 
 			assert.is_true(fm.history.booklist_menu._folderlock_preview_hooks)
@@ -1135,7 +1141,7 @@ describe("FolderLock plugin", function()
 			assert.is_true(fm.folderlock.hide_locked_previews)
 			assert.is_true(fm.folderlock:isPathLocked(rows[1].file))
 			assert.is_true(fm.history.booklist_menu:onMenuHold(rows[1]))
-			assert.is_nil(fm.history.file_dialog)
+			assert.is_nil(fm.history.booklist_menu.file_dialog)
 			fm.history.booklist_menu.close_callback()
 
 			local collections = require("readcollection")
