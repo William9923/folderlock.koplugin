@@ -2,6 +2,9 @@ describe("FolderLock plugin", function()
 	local DataStorage, FileManager, Screen, UIManager, lfs, ffiUtil, LuaSettings, makePath, Time
 	local test_root, open_dir, locked_dir, locked_sub_dir, registry_file
 	local fm
+	local read_history_before
+	local read_collection_before
+	local search_results_before
 	local test_idx = 0
 
 	local orig_FileChooser_changeToPath
@@ -34,6 +37,12 @@ describe("FolderLock plugin", function()
 		local reg = LuaSettings:open(registry_file)
 		reg:saveSetting("locks", entries or {})
 		reg:flush()
+	end
+
+	local function seed_preview_setting(enabled)
+		local settings = LuaSettings:open(registry_file)
+		settings:saveSetting("hide_locked_previews", enabled)
+		settings:flush()
 	end
 
 	local function djb2_hash(str)
@@ -104,6 +113,14 @@ describe("FolderLock plugin", function()
 		end
 	end
 
+	local function get_hide_previews_item(plugin)
+		for _, item in ipairs(plugin:getSubMenuItems()) do
+			if item.text == "Hide previews for locked folders" then
+				return item
+			end
+		end
+	end
+
 	setup(function()
 		require("commonrequire")
 		DataStorage = require("datastorage")
@@ -134,6 +151,22 @@ describe("FolderLock plugin", function()
 	end)
 
 	after_each(function()
+		if read_history_before then
+			require("readhistory").hist = read_history_before
+			read_history_before = nil
+		end
+		if read_collection_before then
+			local collections = require("readcollection")
+			collections.coll = read_collection_before.coll
+			collections.coll_settings = read_collection_before.coll_settings
+			read_collection_before = nil
+		end
+		if search_results_before then
+			local FileSearcher = require("apps/filemanager/filemanagerfilesearcher")
+			FileSearcher.search_results = search_results_before.results
+			FileSearcher.search_string = search_results_before.search_string
+			search_results_before = nil
+		end
 		if fm then
 			fm:onClose()
 			fm = nil
@@ -170,6 +203,19 @@ describe("FolderLock plugin", function()
 
 		cleanup_registry()
 		assert.is_nil(lfs.attributes(registry_file, "mode"))
+	end)
+
+	it("public path-lock query includes inherited locks without matching sibling paths", function()
+		local normalized_lock = ffiUtil.realpath(locked_dir) or locked_dir
+		seed_registry({ [normalized_lock] = djb2_hash("secret123") })
+		create_filemanager(test_root)
+
+		local plugin = require("pluginloader"):getPluginInstance("folderlock")
+		assert.are.equal(plugin, fm.folderlock)
+		assert.is_true(plugin:isPathLocked(normalized_lock))
+		assert.is_true(plugin:isPathLocked(normalized_lock .. "/book.epub"))
+		assert.is_false(plugin:isPathLocked(open_dir))
+		assert.is_false(plugin:isPathLocked(normalized_lock .. "-sibling"))
 	end)
 
 	it("smoke: patches FileChooser.changeToPath on plugin init", function()
@@ -1015,6 +1061,117 @@ describe("FolderLock plugin", function()
 			local Updater = require("util/folderlock_updater")
 			local ok, err = Updater.recover_or_cleanup()
 			assert.is_true(ok, tostring(err))
+		end)
+	end)
+
+	describe("Locked preview privacy", function()
+		it("is opt-in and persists independently in Folder Lock settings", function()
+			create_filemanager(test_root)
+			local plugin = require("pluginloader"):getPluginInstance("folderlock")
+			local item = get_hide_previews_item(plugin)
+			assert.is_not_nil(item)
+			assert.is_false(item.checked_func())
+
+			item.callback()
+			assert.is_true(plugin.hide_locked_previews)
+			assert.is_true(LuaSettings:open(registry_file):readSetting("hide_locked_previews"))
+		end)
+
+		it("redacts locked History rows without mutating saved history", function()
+			local locked_file = locked_dir .. "/private.epub"
+			local public_file = open_dir .. "/public.epub"
+			for _, path in ipairs({ locked_file, public_file }) do
+				local file = assert(io.open(path, "w"))
+				file:write("test")
+				file:close()
+			end
+			seed_registry({ [ffiUtil.realpath(locked_dir) or locked_dir] = djb2_hash("secret123") })
+			seed_preview_setting(true)
+			load_plugin("coverbrowser.koplugin")
+			package.path = "plugins/coverbrowser.koplugin/?.lua;" .. package.path
+			create_filemanager(test_root)
+			assert.is_true(fm.folderlock.preview_adapter_ready)
+			fm.coverbrowser.setupWidgetDisplayMode("history", "mosaic_image")
+
+			local history = require("readhistory")
+			read_history_before = history.hist
+			history.hist = {
+				{ file = locked_file, text = "Private title", mandatory = "100%", status = "complete", select_enabled = true },
+				{ file = public_file, text = "Public title", mandatory = "50%", status = "reading", select_enabled = true },
+			}
+			fm.history:onShowHist()
+			fastforward_ui_events()
+
+			local rows = fm.history.booklist_menu.item_table
+			assert.are.equal("Locked", rows[1].text)
+			assert.is_nil(rows[1].mandatory)
+			assert.is_false(rows[1].opened)
+			assert.are.equal(locked_file, rows[1].file)
+			assert.are.equal("Public title", rows[2].text)
+			assert.are.equal("Private title", history.hist[1].text)
+			assert.is_true(rows[1]._folderlock_hidden)
+			local userpatch = require("userpatch")
+			local MosaicMenuItem = userpatch.getUpValue(require("mosaicmenu")._updateItemsBuildUI, "MosaicMenuItem")
+			assert.is_true(MosaicMenuItem._folderlock_preview_wrapped)
+			local item = {
+				entry = { _folderlock_hidden = true },
+				_underline_container = { dimen = require("ui/geometry"):new({ w = 100, h = 100 }) },
+			}
+			assert.is_true(MosaicMenuItem.update(item))
+			assert.is_true(item.bookinfo_found)
+			assert.is_not_nil(item._underline_container[1])
+			local ListMenuItem = userpatch.getUpValue(require("listmenu")._updateItemsBuildUI, "ListMenuItem")
+			assert.is_true(ListMenuItem._folderlock_preview_wrapped)
+			local list_item = {
+				entry = { _folderlock_hidden = true },
+				_underline_container = { dimen = require("ui/geometry"):new({ w = 100, h = 50 }) },
+			}
+			assert.is_true(ListMenuItem.update(list_item))
+			assert.is_not_nil(list_item._underline_container[1])
+
+			assert.is_true(fm.history.booklist_menu._folderlock_preview_hooks)
+			assert.are.equal("history", fm.history.booklist_menu.name)
+			assert.are.equal(fm.history, fm.history.booklist_menu._manager)
+			assert.is_true(fm.folderlock.hide_locked_previews)
+			assert.is_true(fm.folderlock:isPathLocked(rows[1].file))
+			assert.is_true(fm.history.booklist_menu:onMenuHold(rows[1]))
+			assert.is_nil(fm.history.file_dialog)
+			fm.history.booklist_menu.close_callback()
+
+			local collections = require("readcollection")
+			read_collection_before = { coll = collections.coll, coll_settings = collections.coll_settings }
+			local collection_name = "folderlock-test"
+			collections.coll = {
+				[collection_name] = {
+					[locked_file] = { file = locked_file, text = "Private collection title", order = 1, attr = lfs.attributes(locked_file) },
+				},
+			}
+			collections.coll_settings = { [collection_name] = { order = 1 } }
+			fm.collections:onShowColl(collection_name)
+			fastforward_ui_events()
+			assert.are.equal("Locked", fm.collections.booklist_menu.item_table[1].text)
+			assert.are.equal(locked_file, fm.collections.booklist_menu.item_table[1].file)
+			fm.collections.booklist_menu.close_callback()
+
+			local FileSearcher = require("apps/filemanager/filemanagerfilesearcher")
+			search_results_before = { results = FileSearcher.search_results, search_string = FileSearcher.search_string }
+			FileSearcher.search_results = {
+				{ path = locked_file, text = "Private search title", is_file = true, mandatory = "metadata" },
+				{ path = public_file, text = "Public search title", is_file = true, mandatory = "metadata" },
+			}
+			FileSearcher.search_string = "private"
+			fm.filesearcher:onShowSearchResults(true)
+			fastforward_ui_events()
+			assert.are.equal("Locked", fm.filesearcher.booklist_menu.item_table[1].text)
+			assert.are.equal(locked_file, fm.filesearcher.booklist_menu.item_table[1].path)
+			assert.are.equal("Private search title", FileSearcher.search_results[1].text)
+			fm.filesearcher.booklist_menu.close_callback()
+
+			require("apps/filemanager/filemanagerutil").openFile(fm, locked_file, nil, true)
+			fastforward_ui_events()
+			local dialog = find_password_dialog()
+			assert.is_not_nil(dialog, "preview privacy must not bypass file-open protection")
+			UIManager:close(dialog)
 		end)
 	end)
 
