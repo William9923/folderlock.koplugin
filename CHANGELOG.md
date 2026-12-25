@@ -7,9 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-25
+
 ### Added
 
-- **Optional locked-preview hiding** in KOReader History, Collections, and File Search, plus a query-only `isPathLocked(path)` API for other UI plugins to integrate independently.
+- **Optional locked-preview hiding** in KOReader History, Collections, and File Search. The feature is off by default, replaces protected previews with a generic Locked row, and exposes a query-only `isPathLocked(path)` API for other UI plugins.
+
+### Fixed
+
+- Preserve CoverBrowser selection styling on locked placeholders and prevent mosaic Collection markers from revealing protected book membership.
+- Disable preview hiding with a warning when the enabled CoverBrowser renderer hooks are unavailable.
 
 ## [0.8.0] - 2026-12-21
 
